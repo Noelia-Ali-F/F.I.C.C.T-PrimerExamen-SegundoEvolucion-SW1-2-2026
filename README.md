@@ -72,6 +72,31 @@ Usa `.env.example` y `.env.aws.example` como referencia. Las claves de proveedor
 
 En Windows utiliza `mvnw.cmd`. Los comandos de pruebas necesitan las dependencias y herramientas de cada módulo. Para reproducir un entorno con contenedores, revisa `docker-compose.yml` y los overrides correspondientes. En el flujo habitual del proyecto, la web se trabaja en AWS y Android en local.
 
+## Recuperar el proyecto en local
+
+Requiere Git, Docker Engine y Docker Compose v2. Clona este repositorio, copia `.env.example` a `.env` y conserva una copia privada de tu configuración y respaldos.
+
+| Acceso de desarrollo | Valor |
+|---|---|
+| Web | `http://localhost:8081` |
+| PostgreSQL desde el equipo | `localhost:5432` · base `arqnova` · usuario `arqnova` |
+| Contraseña PostgreSQL de ejemplo | `change_me`, configurable mediante `DB_PASSWORD` en `.env` |
+| Administrador de prueba, tras ejecutar el seed | Usuario `admin` · contraseña `admin` |
+
+En `.env`, configura `AUTH_TOKEN_SECRET` con un valor propio de al menos 32 caracteres. Para una instalación local básica:
+
+```bash
+docker compose build backend frontend
+docker compose up -d postgres
+docker compose run --rm --no-deps -e SPRING_PROFILES_ACTIVE=prod,seed -e FORCE_SEED=true backend
+# Al ver "Seed mínimo de ArqNova finalizado", pulsa Ctrl+C.
+docker compose up -d backend frontend
+```
+
+**Ejecuta el seed únicamente sobre una base local nueva. Borra los usuarios y departamentos existentes.** El inicio habitual posterior utiliza `docker compose up -d postgres backend frontend`. Para conservar usuarios y proyectos antiguos, restaura un respaldo de PostgreSQL y utiliza sus cuentas existentes.
+
+Las credenciales anteriores son de desarrollo. Las claves personales de Gemini/Groq/OpenAI, AWS y Firebase se introducen en el `.env` privado o en los archivos indicados por las guías. Debes obtener claves vigentes y elegir modelos disponibles al reinstalar. La memoria del segundo examen dispone de un entorno DynamoDB local en [la guía local](docs/puesta-en-marcha-local-segundo-examen.md). Los datos de AWS requieren sus propios respaldos para restaurarse años después.
+
 ## Documentación
 
 | Tema | Referencia |
