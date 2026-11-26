@@ -2,19 +2,63 @@
 
 Plataforma universitaria de modelado UML colaborativo. Integra editor web, asistente IA, interoperabilidad XMI con Enterprise Architect, generación de software y una aplicación Android para consultar proyectos y actividades.
 
-## Funcionalidades
+## Cómo se utiliza ArqNova
 
-| Entrega | Alcance del código |
+Un usuario inicia sesión, crea un proyecto y construye su diagrama en el editor. Puede trabajar manualmente, pedir cambios por texto o voz, reconocer una fotografía o importar un XMI. Al compartir el proyecto, sus integrantes colaboran sobre el modelo y consultan una conversación IA común. Desde ese modelo se generan proyectos de software y recursos de prueba. La app Android permite consultar el UML guardado y la actividad del equipo.
+
+## Primer examen · 14 casos de uso
+
+Los identificadores de esta tabla corresponden al primer examen. La segunda entrega tiene su propia numeración.
+
+| CU | Funcionalidad | Qué permite hacer |
+|---|---|---|
+| CU1 | Gestionar acceso de usuarios | Registro, inicio/cierre de sesión, autenticación por token y administración de usuarios. El acceso a los proyectos se controla según la identidad y los permisos. |
+| CU2 | Gestionar proyectos de modelado | Crear, consultar, abrir, modificar y eliminar proyectos. Conservar el nombre, descripción y modelo UML para continuar el trabajo posteriormente. |
+| CU3 | Colaboración en tiempo real | Compartir una sesión mediante invitación, identificar participantes y distribuir eventos de edición mediante WebSocket/STOMP. |
+| CU4 | Diseñar diagramas de clases | Crear, editar, mover y eliminar clases, atributos, métodos y relaciones. Configurar tipos, multiplicidades, visibilidad y propiedades UML disponibles en el editor. |
+| CU5 | Concurrencia y bloqueo | Mostrar bloqueos de elementos y controlar ediciones simultáneas para coordinar el trabajo de los colaboradores. |
+| CU6 | Editar mediante IA | Interpretar instrucciones explícitas por texto y voz para operar sobre clases, atributos, métodos y relaciones. La voz del editor web se convierte en texto mediante la captura disponible en el navegador. |
+| CU7 | Actividades colaborativas | Registrar acciones asociadas al usuario, fecha y elementos afectados para consultar la trazabilidad de la edición. |
+| CU8 | Generar desde imagen | Cargar una fotografía o utilizar la cámara, analizar clases/miembros/relaciones y convertir el resultado reconocido en un modelo editable. Incluye advertencias para revisar información incierta. |
+| CU9 | Interoperar con Enterprise Architect | Importar/exportar XMI/XML para trasladar clases, atributos, operaciones, relaciones, multiplicidades y datos de disposición compatibles. Incluye tratamiento de clases de asociación. |
+| CU10 | Generar backend Spring Boot | Descargar un proyecto Java con entidades, repositorios, servicios, controladores CRUD, configuración PostgreSQL y recursos adicionales según el modelo. Incluye tratamiento de operaciones, visibilidad y clases abstractas. |
+| CU11 | Generar recursos Postman | Obtener solicitudes HTTP y ejemplos JSON para probar las operaciones del backend generado. |
+| CU12 | Generar frontend Flutter | Obtener una estructura Flutter con modelos, comunicación HTTP y pantallas para consumir el backend generado. Su conexión se configura para el entorno donde se ejecutará. |
+| CU13 | Agente IA local móvil | El módulo `local_assistant` contiene integración para interpretar consultas/comandos y operar sobre un backend generado. Requiere un motor/modelo local configurado y disponible en el dispositivo. |
+| CU14 | Operación offline y sincronización | El módulo móvil contempla almacenamiento SQLite, detección de conectividad y operaciones pendientes para sincronizar con el backend. Su ejecución depende del sistema y la conexión configurados. |
+
+Los recursos generados requieren configurar la conexión de base de datos, la URL del backend y las dependencias de ejecución. El agente local necesita sus archivos y motor compatibles. El repositorio contiene código y guías para estos módulos.
+
+## Segundo examen · 11 casos de uso
+
+Amplía el trabajo colaborativo con una IA compartida y el acceso móvil al proyecto existente.
+
+| CU | Funcionalidad | Qué aporta al proyecto |
+|---|---|---|
+| CU1 | Interacción grupal con IA | Conversación visible por proyecto, identificación del solicitante y modos para consultar, asesorar, revisar, mediar o modelar. Las solicitudes conservan su identidad y estado. |
+| CU2 | Contexto individual y grupal | Combinar el UML vigente con antecedentes de la conversación y actividades disponibles. Recuperar referencias pertinentes dentro de límites de contexto y atribuir autores cuando existe evidencia. |
+| CU3 | Continuidad entre sesiones | Historial persistente, consulta paginada, reconciliación al reconectar y seguimiento de estados `PENDING`, `COMPLETED` y `FAILED`. Recuperación de trabajos pendientes con reservas y comprobantes de edición. |
+| CU4 | Modelar mediante IA compartida | Interpretar una instrucción explícita, resolver elementos del UML, validar permisos/bloqueos/restricciones y aplicar operaciones con control de versión. |
+| CU5 | Consultar y recibir asesoramiento | Explicaciones UML/POO, ejemplos, propuestas y comparación de alternativas con contexto del proyecto. El modo consultivo mantiene la edición reservada a Modelado. |
+| CU6 | Revisar el diagrama | Analizar el modelo o elementos solicitados, presentar observaciones fundamentadas y recomendaciones, conservar la referencia a la versión revisada y advertir sobre cambios concurrentes. |
+| CU7 | Gestionar cambios de IA | Registrar solicitante y origen IA, operaciones y elementos cuando constan. Comprobantes por solicitud, bitácora transaccional, control de concurrencia y sincronización del modelo. |
+| CU8 | Persistencia NoSQL de IA | Guardar conversación y memoria por proyecto en DynamoDB. PostgreSQL conserva usuarios, proyectos, UML, membresías, actividades y comprobantes SQL. |
+| CU9 | Consultar UML desde Android | Autenticarse con la cuenta del sistema, listar proyectos autorizados, abrir el UML persistido, ampliar/desplazar el lienzo y consultar sus elementos. Visor de solo lectura con limpieza ante pérdida de acceso. |
+| CU10 | Consultar actividades desde Android | Recuperar la bitácora real con paginación y actualización, mostrando autor, fecha, acción y elemento si están registrados. Los cambios IA pueden incluir ejecutor, proveedor y vínculo con la conversación por `requestId`. |
+| CU11 | Recibir notificaciones push | Registrar el dispositivo con FCM, recibir avisos de actualizaciones y abrir el proyecto con comprobación de acceso. Requiere credenciales Firebase, permisos Android y un dispositivo compatible. |
+
+### Acciones de la IA grupal
+
+| Acción | Uso |
 |---|---|
-| Primer examen · CU1–CU7 | Acceso y usuarios, proyectos, colaboración en tiempo real, editor UML, bloqueos de edición, comandos IA por texto/voz y bitácora colaborativa. |
-| Primer examen · CU8–CU12 | Reconocimiento de diagramas desde imágenes, importación/exportación XMI, generación de backend Spring Boot para PostgreSQL, recursos Postman y frontend Flutter. |
-| Primer examen · CU13–CU14 | Recursos del sistema Flutter generado para agente local, operación offline y sincronización. Su ejecución requiere la configuración del proyecto generado. |
-| Segundo examen · CU1–CU3 | Chat IA compartido por proyecto, identidad del solicitante, contexto individual/grupal, memoria persistente y recuperación de solicitudes. |
-| Segundo examen · CU4–CU7 | Modelado autorizado, asesoramiento, revisión y trazabilidad de cambios realizados mediante IA. |
-| Segundo examen · CU8 | Conversaciones y memoria IA en DynamoDB, con persistencia principal en PostgreSQL. |
-| Segundo examen · CU9–CU11 | App Android propia de ArqNova con visor de proyectos UML, historial de actividades y configuración de notificaciones FCM. La entrega push depende de permisos y configuración del dispositivo/proveedor. |
+| Consulta | Preguntar cómo funciona un elemento o pedir una explicación sobre el modelo vigente. |
+| Asesoramiento | Plantear un caso de estudio y pedir propuestas de diseño, ejemplos o ventajas/desventajas. |
+| Revisión | Solicitar análisis del diagrama completo o de una clase/relación específica. |
+| Mediación | Comparar propuestas de participantes y explicar consecuencias para apoyar una decisión del equipo. |
+| Modelado | Solicitar cambios UML concretos con autorización de edición. |
 
-La tabla describe capacidades del código. Los informes de pruebas enlazados documentan el alcance verificado y sus pendientes.
+Las preguntas y respuestas se comparten con los integrantes autorizados del proyecto. El backend comprueba permisos e intención de edición y utiliza el UML vigente como referencia. Las propuestas y las decisiones registradas se distinguen en el contexto disponible.
+
 
 ## Editor UML e inteligencia artificial
 
