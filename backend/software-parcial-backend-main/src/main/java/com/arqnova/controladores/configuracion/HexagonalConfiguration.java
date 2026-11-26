@@ -43,7 +43,7 @@ public class HexagonalConfiguration {
   });
   return (UmlCollaborationService)serialized.getProxy();
  }
- @Bean UmlProjectPersistenceService umlProjectPersistenceService(ProjectDataPort projects,ProjectMemberDataPort members,UmlDiagramDataPort diagrams,UserDataPort users,UmlCollaborationActivityDataPort activities,PlatformTransactionManager transactions,UmlElementLockService locks,CollaborationSessionStore sessions){
+ @Bean UmlProjectPersistenceService umlProjectPersistenceService(ProjectDataPort projects,ProjectMemberDataPort members,UmlDiagramDataPort diagrams,UserDataPort users,UmlCollaborationActivityDataPort activities,PlatformTransactionManager transactions,UmlElementLockService locks,CollaborationSessionStore sessions,com.arqnova.servicios.puertos.entrada.ProjectPushUseCase push){
   Properties policies=new Properties();
   policies.setProperty("createProject","PROPAGATION_REQUIRED");
   policies.setProperty("findProjectById","PROPAGATION_REQUIRED,readOnly");
@@ -58,7 +58,7 @@ public class HexagonalConfiguration {
   policies.setProperty("requireAccess","PROPAGATION_REQUIRED,readOnly");
   policies.setProperty("updateProject","PROPAGATION_REQUIRED");
   policies.setProperty("deleteProjectAuthorized","PROPAGATION_REQUIRED");
-  var service=transactional(new UmlProjectPersistenceService(projects,members,diagrams,users,activities,locks,sessions),transactions,policies);
+  var service=transactional(new UmlProjectPersistenceService(projects,members,diagrams,users,activities,locks,sessions,push),transactions,policies);
   var serialized=new org.springframework.aop.framework.ProxyFactory(service);serialized.setProxyTargetClass(true);
   serialized.addAdvice((org.aopalliance.intercept.MethodInterceptor) invocation->{
    if("saveDiagramFromRest".equals(invocation.getMethod().getName()))synchronized(locks){return invocation.proceed();}

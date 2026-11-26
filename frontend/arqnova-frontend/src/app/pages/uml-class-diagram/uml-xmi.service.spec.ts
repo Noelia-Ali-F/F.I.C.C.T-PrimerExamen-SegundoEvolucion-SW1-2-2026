@@ -13,6 +13,27 @@ describe('CU8 XMI',()=>{
     expect(loaded.classes.map(c=>[c.id,c.name,c.attributes,c.x,c.y])).toEqual(model.classes.map(c=>[c.id,c.name,c.attributes,c.x,c.y]));
     expect(loaded.relations).toEqual(model.relations);
   });
+  it('conserva una clase abstracta al exportar e importar XMI',()=>{
+    const source = structuredClone(model);
+    source.classes[0].isAbstract = true;
+    const xml = service.serialize(source);
+    expect(xml).toContain('isAbstract="true"');
+    const restored = service.parse(xml).model;
+    expect(restored.classes[0].isAbstract).toBe(true);
+    expect(restored.classes[1].isAbstract).toBeUndefined();
+  });
+  it('conserva la visibilidad de atributos y operaciones en XMI',()=>{
+    const source = structuredClone(model);
+    source.classes[0].attributes[0].visibility = 'private';
+    source.classes[0].methods = [{id:'consultar',name:'consultar',parameters:'',returnType:'void',visibility:'protected'}];
+    const xml = service.serialize(source);
+    expect(xml).toContain('visibility="private"');
+    expect(xml).toContain('visibility="protected"');
+    const restored = service.parse(xml).model;
+    expect(restored.classes[0].attributes[0].visibility).toBe('private');
+    expect(restored.classes[0].methods[0].visibility).toBe('protected');
+    expect(restored.classes[1].attributes[0].visibility).toBeUndefined();
+  });
   it('lee variante UML2 con extremos ownedAttribute y referencias memberEnd',()=>{
     const xml=`<xmi:XMI xmlns:xmi="http://schema.omg.org/spec/XMI/2.1" xmlns:uml="http://schema.omg.org/spec/UML/2.1" xmi:version="2.1"><uml:Model xmi:id="m"><packagedElement xmi:type="uml:Class" xmi:id="a" name="Cliente"><ownedAttribute xmi:id="aa" name="correo"><type href="http://example/types#String"/></ownedAttribute><ownedAttribute xmi:id="endA" association="r" type="b"><lowerValue value="0"/><upperValue value="*"/></ownedAttribute></packagedElement><packagedElement xmi:type="uml:Class" xmi:id="b" name="Venta"><ownedAttribute xmi:id="endB" association="r" type="a"/></packagedElement><packagedElement xmi:type="uml:Association" xmi:id="r" memberEnd="endB endA" name="compra"/></uml:Model></xmi:XMI>`;
     const result=service.parse(xml).model;

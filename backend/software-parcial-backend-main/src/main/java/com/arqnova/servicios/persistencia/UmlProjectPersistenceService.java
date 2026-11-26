@@ -15,6 +15,8 @@ import com.arqnova.modelo.excepciones.DuplicateResourceException;
 import com.arqnova.modelo.excepciones.ResourceNotFoundException;
 import com.arqnova.modelo.excepciones.UnauthorizedActionException;
 import lombok.RequiredArgsConstructor;
+import com.arqnova.modelo.ia.ProjectPush;
+import com.arqnova.servicios.puertos.entrada.ProjectPushUseCase;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Objects;
@@ -37,6 +39,7 @@ public class UmlProjectPersistenceService implements com.arqnova.servicios.puert
     private final UmlCollaborationActivityDataPort activities;
     private final com.arqnova.servicios.puertos.entrada.ElementLockUseCase locks;
     private final com.arqnova.servicios.puertos.salida.CollaborationSessionStore sessions;
+    private final ProjectPushUseCase push;
 
     public ProjectEntity createProject(String id, String name, String description, String ownerUserId) {
         requireText(id, "projectId");
@@ -139,6 +142,12 @@ public class UmlProjectPersistenceService implements com.arqnova.servicios.puert
             var after = afterClasses.getOrDefault(id, Map.of());
             recordChanges(projectId, actor, name, at, "attribute", before.get("attributes"), after.get("attributes"));
             recordChanges(projectId, actor, name, at, "method", before.get("methods"), after.get("methods"));
+        }
+        if (!affected.isEmpty()) {
+            String eventId = "rest-" + UUID.nameUUIDFromBytes(
+                    (projectId + "|" + saved.getModelVersion()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            push.notifyChange(new ProjectPush.Event(eventId, projectId,
+                    "ArqNova: cambios en el proyecto", "Se actualizó el diagrama UML."));
         }
         return saved;
     }

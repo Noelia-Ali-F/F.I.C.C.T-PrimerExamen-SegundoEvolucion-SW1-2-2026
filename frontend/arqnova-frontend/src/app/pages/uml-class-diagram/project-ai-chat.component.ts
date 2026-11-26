@@ -42,7 +42,7 @@ import { mergeAiTurns } from '../../application/ai-conversation.use-cases';
         @if(mode==='ASK'){<p>Las consultas no editan el lienzo. @if(modelingEnabled()){Para aplicar una orden, elige Modificar diagrama guardado.}</p>}
         @if(mode==='MEDIATE'){<p>Describe las propuestas o indica cuáles debe comparar la IA. El equipo toma la decisión.</p>}
         @if(mode==='MODEL'){<p>La solicitud se aplicará al diagrama guardado para todo el equipo. Guarda y termina las ediciones manuales antes de enviarla.</p>}
-        <textarea name="instruction" [(ngModel)]="instruction" maxlength="4000" rows="3" placeholder="Escribe tu consulta para el equipo" aria-label="Mensaje para la conversación compartida"></textarea>
+        <textarea name="instruction" [(ngModel)]="instruction" (keydown.enter)="sendOnEnter($any($event))" maxlength="4000" rows="3" placeholder="Escribe tu consulta para el equipo" aria-label="Mensaje para la conversación compartida"></textarea>
         <button type="submit" [disabled]="sending()||!instruction.trim()">{{sending()?'Registrando…':'Enviar al equipo'}}</button>
       </form>
     }
@@ -195,6 +195,12 @@ export class ProjectAiChatComponent implements OnInit,OnDestroy {
     this.mode = 'MODEL';
     this.instruction = instruction;
   }
+  sendOnEnter(event: KeyboardEvent) {
+    if (event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    if (!event.repeat) this.send();
+  }
+
   send(){if(this.sending()||!this.instruction.trim())return;
     if(this.mode==='MODEL'&&!this.modelingEnabled()){this.error.set('Tu acceso actual no permite modificar el diagrama. Recupera la conversación para comprobar el envío anterior.');return;}
     this.sending.set(true);this.error.set('');

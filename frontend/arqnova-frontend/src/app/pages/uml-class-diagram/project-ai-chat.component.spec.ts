@@ -17,6 +17,24 @@ describe('panel de conversación del proyecto',()=>{
  it('mantiene disponible el editor cuando el módulo nuevo está apagado',()=>{
   const {fixture,service}=setup(false);expect(fixture.nativeElement.textContent).toContain('todavía no está habilitada');expect(service.history).not.toHaveBeenCalled();
  });
+ it('envía con Enter y conserva Shift+Enter y la composición de texto',()=>{
+  const {fixture,component,service}=setup();
+  const editor:HTMLTextAreaElement=fixture.nativeElement.querySelector('textarea');
+  const key=(options:KeyboardEventInit={})=>{
+   const event=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...options});
+   editor.dispatchEvent(event);
+   return event.defaultPrevented;
+  };
+  component.instruction='   ';
+  expect(key()).toBe(true);
+  component.instruction='Pregunta';
+  expect(key({shiftKey:true})).toBe(false);
+  expect(key({isComposing:true})).toBe(false);
+  expect(key({repeat:true})).toBe(true);
+  expect(service.send).not.toHaveBeenCalled();
+  expect(key()).toBe(true);
+  expect(service.send).toHaveBeenCalledExactlyOnceWith('p',expect.any(String),'ASK','Pregunta');
+ });
  it('reutiliza la solicitud si falla la confirmación del mismo mensaje',()=>{
   const {component,service}=setup();component.instruction='Pregunta';component.send();component.send();
   expect(service.send.mock.calls).toHaveLength(2);expect(service.send.mock.calls[0]).toEqual(service.send.mock.calls[1]);

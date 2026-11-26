@@ -20,7 +20,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class UmlBackendGeneratorAdapter implements BackendGenerationPort {
-    private static final Set<String> MANY = Set.of("*", "0..*", "1..*");
     private static final Map<String, String> TYPES = Map.ofEntries(
             Map.entry("string", "String"), Map.entry("integer", "Integer"), Map.entry("int", "Integer"),
             Map.entry("long", "Long"), Map.entry("boolean", "Boolean"), Map.entry("bool", "Boolean"),
@@ -38,6 +37,7 @@ public class UmlBackendGeneratorAdapter implements BackendGenerationPort {
         List<UmlClass> classes = request.model().classes();
         List<UmlRelation> relations = Optional.ofNullable(request.model().relations()).orElse(List.of());
         Map<String, UmlClass> byId = classes.stream().collect(Collectors.toMap(UmlClass::id, Function.identity()));
+        Map<String, String> parents = inheritanceParents(relations);
         Map<String, String> classNames = classes.stream().collect(Collectors.toMap(UmlClass::id, c -> javaIdentifier(c.name(), true)));
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
@@ -51,10 +51,12 @@ public class UmlBackendGeneratorAdapter implements BackendGenerationPort {
             put(zip, javaRoot + className(artifact) + "Application.java", application(basePackage, className(artifact)));
             for (UmlClass umlClass : classes) {
                 String name = classNames.get(umlClass.id());
-                put(zip, javaRoot + "model/" + name + ".java", entity(basePackage, umlClass, relations, byId, classNames));
-                put(zip, javaRoot + "repository/" + name + "Repository.java", repository(basePackage, name, idType(umlClass)));
-                put(zip, javaRoot + "service/" + name + "Service.java", service(basePackage, name, idType(umlClass), idField(umlClass)));
-                put(zip, javaRoot + "controller/" + name + "Controller.java", controller(basePackage, name, idType(umlClass)));
+                put(zip, javaRoot + "model/" + name + ".java", entity(basePackage, umlClass, relations, classNames, parents));
+                if (Boolean.TRUE.equals(umlClass.isAbstract())) continue;
+                UmlClass rootClass = byId.get(inheritanceRoot(umlClass.id(), parents));
+                put(zip, javaRoot + "repository/" + name + "Repository.java", repository(basePackage, name, idType(rootClass)));
+                put(zip, javaRoot + "service/" + name + "Service.java", service(basePackage, name, idType(rootClass), idField(rootClass)));
+                put(zip, javaRoot + "controller/" + name + "Controller.java", controller(basePackage, name, idType(rootClass)));
             }
         } catch (IOException impossible) {
             throw new IllegalStateException("No se pudo empaquetar el proyecto generado.", impossible);
@@ -66,11 +68,17 @@ public class UmlBackendGeneratorAdapter implements BackendGenerationPort {
     public GeneratedPostman generatePostman(UmlBackendGenerationRequest request) {
         validate(request);
         List<Map<String,Object>> folders = new ArrayList<>();
+        Map<String, String> parents = inheritanceParents(Optional.ofNullable(request.model().relations()).orElse(List.of()));
+        Map<String, UmlClass> classes = request.model().classes().stream()
+                .collect(Collectors.toMap(UmlClass::id, Function.identity()));
         for (UmlClass entity : request.model().classes()) {
+            if (Boolean.TRUE.equals(entity.isAbstract())) continue;
             String javaName = javaIdentifier(entity.name(), true);
             String route = "/api/" + kebab(javaName);
-            String idExample = idExample(entity);
-            Map<String,Object> body = exampleBody(entity);
+            String idExample = idExample(classes.get(inheritanceRoot(entity.id(), parents)));
+            Map<String,Object> body = new LinkedHashMap<>();
+            for (String id = entity.id(); id != null; id = parents.get(id))
+                exampleBody(classes.get(id)).forEach(body::putIfAbsent);
             folders.add(new LinkedHashMap<>(Map.of(
                     "name", javaName,
                     "item", List.of(
@@ -82,7 +90,6 @@ public class UmlBackendGeneratorAdapter implements BackendGenerationPort {
                     )
             )));
         }
-        if (folders.isEmpty()) throw new IllegalArgumentException("No existen controladores para generar la colección Postman.");
         Map<String,Object> collection = new LinkedHashMap<>();
         collection.put("info", Map.of(
                 "_postman_id", stablePostmanId(request),
@@ -141,6 +148,7 @@ public class UmlBackendGeneratorAdapter implements BackendGenerationPort {
             if (!names.add(c.name().trim().toLowerCase(Locale.ROOT))) throw new IllegalArgumentException("Existe más de una clase con el nombre " + c.name() + ".");
             Set<String> attributes = new HashSet<>();
             for (UmlAttribute a : Optional.ofNullable(c.attributes()).orElse(List.of())) {
+                if (a != null) attributeAccess(a.visibility());
                 if (a == null) throw new IllegalArgumentException("La clase " + c.name() + " contiene un atributo nulo.");
                 if (blank(a.name())) throw new IllegalArgumentException("La clase " + c.name() + " contiene un atributo sin nombre (ID " + display(a.id(), "no informado") + ").");
                 if (blank(a.type())) throw new IllegalArgumentException("La clase " + c.name() + " contiene el atributo " + a.name() + " sin tipo de dato.");
@@ -155,24 +163,55 @@ public class UmlBackendGeneratorAdapter implements BackendGenerationPort {
             if (blank(r.targetId())) throw new IllegalArgumentException("La relación " + relation + " no tiene targetId.");
             if (!ids.contains(r.sourceId())) throw new IllegalArgumentException("La relación " + relation + " tiene sourceId " + r.sourceId() + " que no corresponde a ninguna clase.");
             if (!ids.contains(r.targetId())) throw new IllegalArgumentException("La relación " + relation + " tiene targetId " + r.targetId() + " que no corresponde a ninguna clase.");
+            if ("inheritance".equals(r.type())) continue;
             if (blank(r.sourceMultiplicity())) throw new IllegalArgumentException("La relación " + relation + " no tiene multiplicidad de origen.");
             if (blank(r.targetMultiplicity())) throw new IllegalArgumentException("La relación " + relation + " no tiene multiplicidad de destino.");
+            upperBound(r.sourceMultiplicity());
+            upperBound(r.targetMultiplicity());
+        }
+        Map<String, String> parents = inheritanceParents(Optional.ofNullable(request.model().relations()).orElse(List.of()));
+        for (UmlClass c : request.model().classes()) {
+            inheritanceRoot(c.id(), parents);
+            if (parents.containsKey(c.id()) && Optional.ofNullable(c.attributes()).orElse(List.of()).stream()
+                    .anyMatch(attribute -> Boolean.TRUE.equals(attribute.isPrimaryKey())))
+                throw new IllegalArgumentException("La subclase " + c.name() + " ya hereda su identificador.");
         }
         if (!blank(request.basePackage()) && !validPackage(request.basePackage())) throw new IllegalArgumentException("El paquete base no es válido.");
     }
 
-    private String entity(String pkg, UmlClass c, List<UmlRelation> relations, Map<String,UmlClass> byId, Map<String,String> names) {
+    private Map<String, String> inheritanceParents(List<UmlRelation> relations) {
+        Map<String, String> parents = new HashMap<>();
+        for (UmlRelation relation : relations) {
+            if ("inheritance".equals(relation.type())
+                    && parents.putIfAbsent(relation.sourceId(), relation.targetId()) != null)
+                throw new IllegalArgumentException("Java admite una sola superclase por clase.");
+        }
+        return parents;
+    }
+
+    private String inheritanceRoot(String id, Map<String, String> parents) {
+        Set<String> visited = new HashSet<>();
+        while (parents.containsKey(id)) {
+            if (!visited.add(id)) throw new IllegalArgumentException("La herencia UML contiene un ciclo.");
+            id = parents.get(id);
+        }
+        return id;
+    }
+
+    private String entity(String pkg, UmlClass c, List<UmlRelation> relations, Map<String,String> names, Map<String,String> parents) {
         String name = names.get(c.id());
         StringBuilder fields = new StringBuilder();
         List<UmlAttribute> attrs = Optional.ofNullable(c.attributes()).orElse(List.of());
         List<UmlAttribute> pks = attrs.stream().filter(a -> Boolean.TRUE.equals(a.isPrimaryKey())).toList();
-        if (pks.isEmpty()) fields.append("    @Id\n    @GeneratedValue(strategy = GenerationType.IDENTITY)\n    private Long id;\n\n");
+        String parent = parents.get(c.id());
+        if (parent == null && pks.isEmpty()) fields.append("    @Id\n    @GeneratedValue(strategy = GenerationType.IDENTITY)\n    private Long id;\n\n");
         for (UmlAttribute a : attrs) {
             if (Boolean.TRUE.equals(a.isPrimaryKey())) fields.append("    @Id\n");
             fields.append("    @Column(nullable = ").append(Boolean.TRUE.equals(a.isPrimaryKey()) ? "false, unique = true" : "true").append(")\n")
-                    .append("    private ").append(javaType(a.type())).append(' ').append(javaIdentifier(a.name(), false)).append(";\n\n");
+                    .append("    ").append(attributeAccess(a.visibility())).append(javaType(a.type())).append(' ').append(javaIdentifier(a.name(), false)).append(";\n\n");
         }
         for (UmlRelation r : relations) {
+            if ("inheritance".equals(r.type())) continue;
             boolean source = c.id().equals(r.sourceId());
             if (!source && !c.id().equals(r.targetId())) continue;
             String otherId = source ? r.targetId() : r.sourceId();
@@ -196,7 +235,59 @@ public class UmlBackendGeneratorAdapter implements BackendGenerationPort {
                 fields.append("    private ").append(other).append(' ').append(singular).append(";\n\n");
             }
         }
-        return "package " + pkg + ".model;\n\nimport com.fasterxml.jackson.annotation.JsonIgnore;\nimport jakarta.persistence.*;\nimport lombok.*;\nimport java.math.BigDecimal;\nimport java.time.*;\nimport java.util.*;\n\n@Entity\n@Table(name = \"" + kebab(name).replace('-', '_') + "\")\n@Getter\n@Setter\n@NoArgsConstructor\n@AllArgsConstructor\npublic class " + name + " {\n\n" + fields + "}\n";
+        return "package " + pkg + ".model;\n\nimport com.fasterxml.jackson.annotation.JsonIgnore;\nimport jakarta.persistence.*;\nimport lombok.*;\nimport java.math.BigDecimal;\nimport java.time.*;\nimport java.util.*;\n\n@Entity\n" + (parents.containsValue(c.id()) && parent == null ? "@Inheritance(strategy = InheritanceType.JOINED)\n" : "") + "@Table(name = \"" + kebab(name).replace('-', '_') + "\")\n@Getter\n@Setter\n@NoArgsConstructor\n" + (fields.length() > 0 ? "@AllArgsConstructor\n" : "") + "public " + (Boolean.TRUE.equals(c.isAbstract()) ? "abstract " : "") + "class " + name + (parent == null ? "" : " extends " + names.get(parent)) + " {\n\n" + fields + operations(c) + "}\n";
+    }
+
+    private String operations(UmlClass umlClass) {
+        StringBuilder result = new StringBuilder();
+        Set<String> signatures = new HashSet<>();
+        for (var operation : Optional.ofNullable(umlClass.methods()).orElse(List.of())) {
+            if (operation == null || !validOperationIdentifier(operation.name()))
+                throw new IllegalArgumentException("Nombre de operación UML inválido.");
+            String returnType = display(operation.returnType(), "void");
+            if (!"void".equals(returnType)) returnType = operationType(returnType);
+            List<String> parameters = new ArrayList<>();
+            List<String> types = new ArrayList<>();
+            Set<String> names = new HashSet<>();
+            if (!blank(operation.parameters())) {
+                for (String parameter : operation.parameters().split(",", -1)) {
+                    String[] parts = parameter.trim().split(":", -1);
+                    if (parts.length != 2 || !validOperationIdentifier(parts[0].trim()) || !names.add(parts[0].trim()))
+                        throw new IllegalArgumentException("Parámetro UML inválido en " + operation.name() + ".");
+                    String type = operationType(parts[1]);
+                    types.add(type);
+                    parameters.add(type + " " + parts[0].trim());
+                }
+            }
+            if (!signatures.add(operation.name() + "(" + String.join(",", types) + ")"))
+                throw new IllegalArgumentException("Firma UML duplicada: " + operation.name());
+            String access = blank(operation.visibility()) ? "public " : attributeAccess(operation.visibility());
+            result.append("    ").append(access).append(returnType).append(' ').append(operation.name())
+                    .append('(').append(String.join(", ", parameters)).append(") {\n")
+                    .append("        throw new UnsupportedOperationException(\"Implementar operación UML\");\n")
+                    .append("    }\n\n");
+        }
+        return result.toString();
+    }
+
+    private boolean validOperationIdentifier(String name) {
+        return name != null && javax.lang.model.SourceVersion.isIdentifier(name)
+                && !javax.lang.model.SourceVersion.isKeyword(name);
+    }
+
+    private String operationType(String type) {
+        String mapped = javaType(type);
+        if (mapped == null) throw new IllegalArgumentException("Tipo de operación UML no soportado: " + type);
+        return mapped;
+    }
+
+    private String attributeAccess(String visibility) {
+        if (visibility == null || visibility.isBlank()) return "private ";
+        return switch (visibility) {
+            case "public", "protected", "private" -> visibility + " ";
+            case "package" -> "";
+            default -> throw new IllegalArgumentException("Visibilidad UML inválida: " + visibility);
+        };
     }
 
     private String repository(String pkg, String name, String id) { return "package "+pkg+".repository;\n\nimport "+pkg+".model."+name+";\nimport org.springframework.data.jpa.repository.JpaRepository;\n\npublic interface "+name+"Repository extends JpaRepository<"+name+", "+id+"> {}\n"; }
@@ -218,7 +309,22 @@ public class UmlBackendGeneratorAdapter implements BackendGenerationPort {
     private String idType(UmlClass c) { return Optional.ofNullable(c.attributes()).orElse(List.of()).stream().filter(a->Boolean.TRUE.equals(a.isPrimaryKey())).findFirst().map(a->javaType(a.type())).orElse("Long"); }
     private String idField(UmlClass c) { return Optional.ofNullable(c.attributes()).orElse(List.of()).stream().filter(a->Boolean.TRUE.equals(a.isPrimaryKey())).findFirst().map(a->javaIdentifier(a.name(),false)).orElse("id"); }
     private String javaType(String type) { return TYPES.get(type.trim().toLowerCase(Locale.ROOT)); }
-    private boolean many(String multiplicity) { return MANY.contains(multiplicity == null ? "" : multiplicity.trim()); }
+    private boolean many(String multiplicity) {
+        return upperBound(multiplicity) > 1;
+    }
+
+    private int upperBound(String multiplicity) {
+        String value = multiplicity.trim();
+        if (!value.matches("\\*|\\d{1,9}(?:\\.\\.(?:\\d{1,9}|\\*))?"))
+            throw new IllegalArgumentException("Multiplicidad UML inválida: " + value);
+        String[] bounds = value.split("\\.\\.");
+        String maximum = bounds[bounds.length - 1];
+        if (maximum.equals("*")) return Integer.MAX_VALUE;
+        int upper = Integer.parseInt(maximum);
+        if (Integer.parseInt(bounds[0]) > upper)
+            throw new IllegalArgumentException("Multiplicidad UML invertida: " + value);
+        return upper;
+    }
     private boolean blank(String value) { return value == null || value.isBlank(); }
     private String display(String value, String fallback) { return blank(value) ? fallback : value; }
     private boolean validPackage(String value) { return !blank(value) && value.matches("[a-zA-Z_$][\\w$]*(\\.[a-zA-Z_$][\\w$]*)*"); }

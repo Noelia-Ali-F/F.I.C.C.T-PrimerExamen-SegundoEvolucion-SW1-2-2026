@@ -58,7 +58,7 @@ public final class UmlMutationPlanner {
                     } else {
                         var member=find(list,memberId);
                         if(operation.getType().endsWith("_DELETE"))list.remove(member);
-                        else {patch(member,p,method?Set.of("name","parameters","returnType"):Set.of("name","type","isPrimaryKey"));unique(list,member,memberId);}
+                        else {patch(member,p,method?Set.of("name","parameters","returnType","visibility"):Set.of("name","type","isPrimaryKey","visibility"));unique(list,member,memberId);}
                     }
                     // Class locks also protect nested attributes and methods.
                     affected.add(new Element("class",classId));affected.add(new Element(method?"class":"attribute",method?classId:memberId));
@@ -123,14 +123,14 @@ public final class UmlMutationPlanner {
 
     private void validateParameters(String operation,Map<String,Object> parameters){
         Set<String> allowed=switch(operation){
-            case "CLASS_CREATE" -> Set.of("id","name","attributes","methods","description","stereotype","x","y","color","responsibilities");
-            case "CLASS_UPDATE" -> Set.of("name","description","stereotype","x","y","color","responsibilities");
+            case "CLASS_CREATE" -> Set.of("id","name","attributes","methods","description","stereotype","x","y","color","responsibilities","isAbstract");
+            case "CLASS_UPDATE" -> Set.of("name","description","stereotype","x","y","color","responsibilities","isAbstract");
             case "CLASS_DELETE" -> Set.of("className","name");
             case "ATTRIBUTE_CREATE" -> Set.of("id","classId","className","name","type","isPrimaryKey");
-            case "ATTRIBUTE_UPDATE" -> Set.of("classId","className","attributeName","name","type","isPrimaryKey");
+            case "ATTRIBUTE_UPDATE" -> Set.of("classId","className","attributeName","name","type","isPrimaryKey","visibility");
             case "ATTRIBUTE_DELETE" -> Set.of("classId","className","attributeName");
             case "METHOD_CREATE" -> Set.of("id","classId","className","name","parameters","returnType");
-            case "METHOD_UPDATE" -> Set.of("classId","className","methodName","name","parameters","returnType");
+            case "METHOD_UPDATE" -> Set.of("classId","className","methodName","name","parameters","returnType","visibility");
             case "METHOD_DELETE" -> Set.of("classId","className","methodName");
             case "RELATION_CREATE" -> Set.of("id","sourceId","targetId","sourceName","targetName","type","label","sourceMultiplicity","targetMultiplicity","associationClassName");
             case "RELATION_UPDATE" -> Set.of("sourceId","targetId","sourceName","targetName","type","label","sourceMultiplicity","targetMultiplicity","associationClassName");
@@ -141,7 +141,7 @@ public final class UmlMutationPlanner {
         if(parameters.containsKey("isPrimaryKey")&&!(parameters.get("isPrimaryKey") instanceof Boolean))throw invalid("Indicador de clave inválido");
     }
     private void patchClass(Map<String,Object> node,Map<String,Object> p){
-        patch(node,p,Set.of("name","description","stereotype","color"));
+        patch(node,p,Set.of("name","description","stereotype","color","isAbstract"));
         for(String key:List.of("x","y"))if(p.containsKey(key)){if(!(p.get(key) instanceof Number n)||!Double.isFinite(n.doubleValue())||n.doubleValue()<0)throw invalid("Posición UML inválida");node.put(key,p.get(key));}
         if(p.containsKey("responsibilities")){if(!(p.get("responsibilities") instanceof List<?> list)||list.size()>100||list.stream().anyMatch(v->!(v instanceof String)))throw invalid("Responsabilidades inválidas");node.put("responsibilities",copy(p.get("responsibilities")));}
     }
@@ -223,7 +223,14 @@ public final class UmlMutationPlanner {
         for(var key:allowed)if(parameters.containsKey(key)) {
             Object v=parameters.get(key);
             if("isPrimaryKey".equals(key)){if(!(v instanceof Boolean))throw invalid("Indicador de clave inválido");target.put(key,v);}
-            else target.put(key,Set.of("description","label","parameters").contains(key)?string(v):text(v));
+            else if ("isAbstract".equals(key)) {
+                if (!(v instanceof Boolean)) throw invalid("Indicador de clase abstracta inválido");
+                target.put(key, v);
+            } else if ("visibility".equals(key)) {
+                if (!(v instanceof String visibility) || !Set.of("public","private","protected","package").contains(visibility))
+                    throw invalid("Visibilidad UML inválida");
+                target.put(key, visibility);
+            } else target.put(key,Set.of("description","label","parameters").contains(key)?string(v):text(v));
         }
     }
     private void unique(List<Map<String,Object>> rows,Map<String,Object> value,String excludedId) {

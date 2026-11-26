@@ -5,7 +5,11 @@ export type UmlRelationType =
   | 'inheritance'
   | 'dependency';
 
+export const umlVisibilitySymbols = { public: '+', private: '-', protected: '#', package: '~' } as const;
+export type UmlVisibility = keyof typeof umlVisibilitySymbols;
+
 export interface UmlAttribute {
+  visibility?: UmlVisibility;
   id: string;
   name: string;
   type: string;
@@ -13,6 +17,7 @@ export interface UmlAttribute {
 }
 
 export interface UmlMethod {
+  visibility?: UmlVisibility;
   id: string;
   name: string;
   parameters: string;
@@ -20,6 +25,7 @@ export interface UmlMethod {
 }
 
 export interface UmlClassNode {
+  isAbstract?: boolean;
   id: string;
   name: string;
   description?: string;

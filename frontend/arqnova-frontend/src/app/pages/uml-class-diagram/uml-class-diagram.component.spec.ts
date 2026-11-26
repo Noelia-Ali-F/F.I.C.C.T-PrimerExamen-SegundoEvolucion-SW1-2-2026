@@ -833,7 +833,16 @@ describe('UmlClassDiagramComponent', () => {
     expect(component.classes().flatMap(item=>item.attributes)).toHaveLength(8);
     const paciente=component.classes()[0]; component.selectClass(paciente);
     expect(component.attributeText(paciente.attributes[0])).toContain('Sin definir');
-    component.editAttribute(paciente.attributes[0]); component.attributeDraft.type='Long'; component.saveAttribute();
+    component.editAttribute(paciente.attributes[0]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('select[aria-label="Tipo de atributo"] option[value=""]')?.textContent).toBe('Sin definir');
+    component.attributeDraft.isPrimaryKey=true; component.saveAttribute();
+    expect(component.classes()[0].attributes[0]).toEqual({ ...paciente.attributes[0], isPrimaryKey:true });
+    const updated=JSON.parse(localStorage.getItem('uml-projects-v1')!)[0].model;
+    expect(updated.classes[0].attributes[0]).toEqual({ ...paciente.attributes[0], isPrimaryKey:true });
+    component.attributeDraft.name='Nuevo'; component.attributeDraft.type=''; component.saveAttribute();
+    expect(component.classes()[0].attributes).toHaveLength(4);
+    component.editAttribute(component.classes()[0].attributes[0]); component.attributeDraft.type='Long'; component.saveAttribute();
     expect(component.classes()[0].attributes[0].type).toBe('Long');
     expect(component.relations()[0]).toEqual(expect.objectContaining({label:'reserva',sourceMultiplicity:'1',targetMultiplicity:'0..*'}));
   });

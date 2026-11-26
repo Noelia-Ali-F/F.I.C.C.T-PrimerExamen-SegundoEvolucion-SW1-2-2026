@@ -22,6 +22,18 @@ class UmlAiCommandServiceTest {
         org.mockito.Mockito.verifyNoInteractions(provider);
     }
 
+    @Test void interpretsClassNotationForTextAndVoiceTranscripts() {
+        var attribute = interpret("Cambia la visibilidad del atributo correo de Cliente a privada");
+        assertThat(attribute.getStatus()).isEqualTo("READY");
+        assertThat(attribute.getParameters()).containsEntry("visibility", "private");
+        var method = interpret("Cambia la visibilidad del método autenticar de Usuario a protegida");
+        assertThat(method.getStatus()).isEqualTo("READY");
+        assertThat(method.getParameters()).containsEntry("visibility", "protected");
+        var clazz = interpret("Marca la clase Cliente como abstracta");
+        assertThat(clazz.getStatus()).isEqualTo("READY");
+        assertThat(clazz.getParameters()).containsEntry("isAbstract", true);
+    }
+
     private Map<String, Object> model() {
         return Map.of("classes", List.of(
                 Map.of("id", "cliente", "name", "Cliente", "attributes", List.of(

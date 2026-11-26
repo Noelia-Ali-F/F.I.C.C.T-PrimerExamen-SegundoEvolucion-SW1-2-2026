@@ -1,3 +1,4 @@
+import { umlVisibilitySymbols, type UmlVisibility } from '../../domain/uml/uml-class-diagram.models';
 import { reconcileDiagram } from '../../domain/uml/reconcile-diagram';
 import { planAiBatch } from '../../domain/uml/plan-ai-batch';
 import { Subscription } from 'rxjs';
@@ -124,6 +125,8 @@ export class UmlClassDiagramComponent implements OnDestroy {
   postmanProgress = signal(0);
   generatedPostman = signal<{blob:Blob;fileName:string;entities:number;requests:number}|null>(null);
   private lastBackendRequest: BackendGenerationConfig|null = null;
+  useStringForUntypedBackendAttributes = false;
+  readonly hasUntypedBackendAttribute = (umlClass: UmlClassNode) => umlClass.attributes.some(attribute => !attribute.type?.trim());
   backendConfig = { projectName: '', basePackage: 'com.generated.app', includeBasicConfig: true };
   flutterModalOpen = signal(false);
   flutterGenerating = signal(false);
@@ -197,6 +200,7 @@ export class UmlClassDiagramComponent implements OnDestroy {
   ngOnDestroy() { this.teamAiSubscriptions.unsubscribe();clearInterval(this.canonicalReconciliationTimer);window.clearInterval(this.lockRenewTimer);if(this.saveTimer!==null)window.clearTimeout(this.saveTimer);this.voiceCaptureActive=false;this.voice.stop(); this.collaboration.disconnect(); this.revokeImagePreview(); }
 
   openBackendGenerator() {
+    this.useStringForUntypedBackendAttributes = false;
     const base=this.safeTitle()||'uml-backend';
     this.backendConfig={projectName:base,basePackage:`com.generated.${base.replace(/[^a-zA-Z0-9]/g,'').toLowerCase()||'app'}`,includeBasicConfig:true};
     this.backendError.set('');this.generatedBackend.set(null);this.generatedPostman.set(null);this.backendProgress.set(0);this.postmanProgress.set(0);this.backendModalOpen.set(true);
@@ -208,11 +212,29 @@ export class UmlClassDiagramComponent implements OnDestroy {
     if(!projectName){this.backendError.set('El nombre del proyecto es obligatorio.');return;}
     if(basePackage&&!/^[a-zA-Z_$][\w$]*(\.[a-zA-Z_$][\w$]*)*$/.test(basePackage)){this.backendError.set('El paquete base no es válido. Ejemplo: com.empresa.proyecto');return;}
     if(!this.classes().length){this.backendError.set('El diagrama debe contener al menos una clase.');return;}
-    const invalid=this.classes().find(c=>!c.name.trim()||c.attributes.some(a=>!a.name.trim()||!a.type.trim()));
-    if(invalid){this.backendError.set(`Completa los nombres y tipos de la clase ${invalid.name||'sin nombre'}.`);return;}
+    for (const umlClass of this.classes()) {
+      if (!umlClass.name.trim() || umlClass.attributes.some(attribute => !attribute.name.trim())) {
+        this.backendError.set(`Completa los nombres de la clase ${umlClass.name || 'sin nombre'} y de sus atributos.`);
+        return;
+      }
+      const untyped = umlClass.attributes.find(attribute => !attribute.type?.trim());
+      if (untyped && !this.useStringForUntypedBackendAttributes) {
+        this.backendError.set(`El atributo ${umlClass.name}.${untyped.name} no tiene tipo. Asígnale uno en el inspector o activa la opción de usar String.`);
+        return;
+      }
+    }
     this.backendGenerating.set(true);this.backendProgress.set(18);this.backendError.set('');this.generatedBackend.set(null);
     const timer=window.setInterval(()=>this.backendProgress.update(value=>Math.min(value+14,88)),350);
-    const request={projectName,basePackage,includeBasicConfig:this.backendConfig.includeBasicConfig,model:this.model()};this.lastBackendRequest=request;
+    const model = this.model();
+    const generationModel = this.useStringForUntypedBackendAttributes ? {
+      ...model,
+      classes: model.classes.map(umlClass => ({
+        ...umlClass,
+        attributes: umlClass.attributes.map(attribute =>
+          attribute.type?.trim() ? attribute : { ...attribute, type: 'String' }),
+      })),
+    } : model;
+    const request={projectName,basePackage,includeBasicConfig:this.backendConfig.includeBasicConfig,model:generationModel};this.lastBackendRequest=request;
     this.backendGenerator.generate(request).subscribe({
       next:response=>{window.clearInterval(timer);this.backendGenerating.set(false);this.backendProgress.set(100);const disposition=response.headers.get('content-disposition')||'';const fileName=/filename="?([^";]+)"?/i.exec(disposition)?.[1]||`${projectName}.zip`;this.generatedBackend.set({blob:response.body!,fileName,classes:Number(response.headers.get('x-generated-classes')||this.classes().length),relations:Number(response.headers.get('x-generated-relations')||this.relations().length)});},
       error:error=>{window.clearInterval(timer);this.backendGenerating.set(false);this.backendProgress.set(0);this.showBackendGenerationError(error);}
@@ -344,10 +366,10 @@ export class UmlClassDiagramComponent implements OnDestroy {
     const name = this.attributeDraft.name.trim(), type = this.attributeDraft.type.trim();
     const existingUnknown = selected?.attributes.some(item => item.id === this.editingAttributeId && item.type === '');
     if (!selected || !name || (!type && !existingUnknown)) return this.showNotice('error', 'Nombre y tipo del atributo son obligatorios.');
-    if (!this.isSupportedAttributeType(type)) return this.showNotice('error', 'Tipo de atributo no soportado. Seleccione un tipo UML compatible.');
+    if (type && !this.isSupportedAttributeType(type)) return this.showNotice('error', 'Tipo de atributo no soportado. Seleccione un tipo UML compatible.');
     const isPrimaryKey = !!this.attributeDraft.isPrimaryKey;
     const creating = !this.editingAttributeId;
-    const attribute: UmlAttribute = { id: this.editingAttributeId ?? (this.attributeDraft.id || this.entityId('attr')), name, type, isPrimaryKey };
+    const attribute: UmlAttribute = { id: this.editingAttributeId ?? (this.attributeDraft.id || this.entityId('attr')), name, type, isPrimaryKey, ...(this.attributeDraft.visibility ? { visibility: this.attributeDraft.visibility } : {}) };
     this.attributeDraft.id = attribute.id;
     if (!this.canEdit('attribute', attribute.id)) {
       if (this.collaborativeSession()) return this.requestLock('attribute', attribute.id, () => this.saveAttribute());
@@ -374,7 +396,7 @@ export class UmlClassDiagramComponent implements OnDestroy {
       if (this.collaborativeSession()) return this.requestLock('class', selected.id, () => this.saveMethod());
       return this.lockBlocked('class', selected.id);
     }
-    const value = { id: this.editingMethodId ?? this.entityId('method'), name, parameters: this.methodDraft.parameters.trim(), returnType: this.methodDraft.returnType.trim() || 'void' };
+    const value = { id: this.editingMethodId ?? this.entityId('method'), name, ...(this.methodDraft.visibility ? { visibility: this.methodDraft.visibility } : {}), parameters: this.methodDraft.parameters.trim(), returnType: this.methodDraft.returnType.trim() || 'void' };
     const methods = this.editingMethodId ? selected.methods.map(item => item.id === this.editingMethodId ? value : item) : [...selected.methods, value];
     this.updateSelectedClass({ methods }); this.cancelMethodEdit();
   }
@@ -429,9 +451,12 @@ export class UmlClassDiagramComponent implements OnDestroy {
   relationGeometry(relation: UmlRelation) { const source = this.classes().find(i => i.id === relation.sourceId), target = this.classes().find(i => i.id === relation.targetId); if (!source || !target) return { x1: 0, y1: 0, x2: 0, y2: 0, midX: 0, midY: 0, fromLabelX: 0, fromLabelY: 0, toLabelX: 0, toLabelY: 0 }; const sc = { x: source.x + this.cardWidth / 2, y: source.y + this.classHeight(source) / 2 }, tc = { x: target.x + this.cardWidth / 2, y: target.y + this.classHeight(target) / 2 }; const a = this.rectangleEdge(sc, tc, this.cardWidth, this.classHeight(source)), b = this.rectangleEdge(tc, sc, this.cardWidth, this.classHeight(target)); const distance = Math.hypot(b.x - a.x, b.y - a.y) || 1, ux = (b.x - a.x) / distance, uy = (b.y - a.y) / distance; return { x1: a.x, y1: a.y, x2: b.x, y2: b.y, midX: (a.x + b.x) / 2, midY: (a.y + b.y) / 2, fromLabelX: a.x + ux * 17 - uy * 13, fromLabelY: a.y + uy * 17 + ux * 13, toLabelX: b.x - ux * 17 - uy * 13, toLabelY: b.y - uy * 17 + ux * 13 }; }
   private rectangleEdge(center: {x:number;y:number}, toward: {x:number;y:number}, width:number, height:number) { const dx=toward.x-center.x, dy=toward.y-center.y; if (!dx && !dy) return center; const scale=Math.min(dx ? width/2/Math.abs(dx) : Infinity, dy ? height/2/Math.abs(dy) : Infinity); return {x:center.x+dx*scale,y:center.y+dy*scale}; }
   classHeight(item: UmlClassNode) {return diagramRules.classHeight(item);}
-  attributeText(item: UmlAttribute) { return `${item.isPrimaryKey ? 'PK ' : ''}${item.name}: ${item.type || 'Sin definir'}`; }
-  methodText(item: UmlMethod) { return `${item.name}(${item.parameters}): ${item.returnType || 'void'}`; }
-  relationTypeLabel(type: UmlRelationType) { return ({ association:'Asociación', aggregation:'Agregación', composition:'Composición', inheritance:'Herencia', dependency:'Dependencia' })[type]; }
+  readonly visibilitySymbols = umlVisibilitySymbols;
+  readonly visibilityOptions = Object.keys(umlVisibilitySymbols) as UmlVisibility[];
+
+  attributeText(item: UmlAttribute) { return `${item.isPrimaryKey ? 'PK ' : ''}${item.visibility ? umlVisibilitySymbols[item.visibility] + ' ' : ''}${item.name}: ${item.type || 'Sin definir'}`; }
+  methodText(item: UmlMethod) { return `${item.visibility ? umlVisibilitySymbols[item.visibility] + ' ' : ''}${item.name}(${item.parameters}): ${item.returnType || 'void'}`; }
+  relationTypeLabel(type: UmlRelationType) { return ({ association:'Asociación', aggregation:'Agregación', composition:'Composición', inheritance:'Especialización/generalización (Herencia)', dependency:'Dependencia' })[type]; }
   draftNeedsAssociationClass() { return this.relationDraft.type === 'association' && this.relationDraft.fromMultiplicity.trim().endsWith('*') && this.relationDraft.toMultiplicity.trim().endsWith('*'); }
   associationClassFor(relation: UmlRelation) { return this.classes().find(item => item.id === relation.associationClassId) ?? null; }
   private findRecognizedAssociationClass(detected: UmlImageAnalysis['relations'][number], inserted: UmlClassNode[], relations: UmlRelation[]): UmlClassNode | null {return diagramRules.findRecognizedAssociationClass(detected,inserted,relations);}
@@ -521,13 +546,13 @@ export class UmlClassDiagramComponent implements OnDestroy {
       case'CLASS_UPDATE':{const id=command.targetId!;lock('class',id,()=>{const item=this.classes().find(value=>value.id===id);if(!item)return;const updated={...item,...p};this.updateModel({...this.model(),classes:this.classes().map(value=>value.id===id?updated:value)},'Clase actualizada mediante IA','class:update',id,updated,'class');this.releaseLock('class',id);done();});break;}
       case'CLASS_DELETE':{const id=command.targetId!;lock('class',id,()=>{const linkedIds=this.relations().filter(value=>value.sourceId===id||value.targetId===id).map(value=>value.associationClassId).filter((value):value is string=>!!value);this.updateModel({...this.model(),classes:this.classes().filter(value=>value.id!==id&&!linkedIds.includes(value.id)),relations:this.relations().filter(value=>value.sourceId!==id&&value.targetId!==id).map(value=>value.associationClassId===id?{...value,associationClassId:undefined}:value)},'Clase eliminada mediante IA','class:delete',id,undefined,'class');this.releaseLock('class',id);if(this.selectedClassId()===id)this.clearSelection();done();});break;}
       case'ATTRIBUTE_CREATE':{
-        const classId=String(p['classId']),attribute:UmlAttribute={id:String(command.targetId||p['id']||this.entityId('attr')),name:String(p['name']),type:String(p['type']||'String'),isPrimaryKey:p['isPrimaryKey']===true};
+        const classId=String(p['classId']),attribute:UmlAttribute={id:String(command.targetId||p['id']||this.entityId('attr')),name:String(p['name']),type:String(p['type']||'String'),isPrimaryKey:p['isPrimaryKey']===true,...(p['visibility'] ? {visibility:p['visibility'] as UmlVisibility} : {})};
         lock('attribute',attribute.id,()=>{const clazz=this.classes().find(value=>value.id===classId);if(!clazz)return;this.updateModel({...this.model(),classes:this.classes().map(value=>value.id===classId?{...value,attributes:[...value.attributes,attribute]}:value)},'Atributo creado mediante IA');this.broadcastAttribute('attribute:create',classId,attribute.id,attribute);this.releaseLock('attribute',attribute.id);done();});break;
       }
-      case'ATTRIBUTE_UPDATE':{const id=command.targetId!,classId=String(p['classId']);lock('attribute',id,()=>{const clazz=this.classes().find(value=>value.id===classId),current=clazz?.attributes.find(value=>value.id===id);if(!clazz||!current)return;const attribute:UmlAttribute={...current,...(p['name']?{name:String(p['name'])}:{}),...(p['type']?{type:String(p['type'])}:{}),...(typeof p['isPrimaryKey']==='boolean'?{isPrimaryKey:p['isPrimaryKey']}:{}),id};this.updateModel({...this.model(),classes:this.classes().map(value=>value.id===classId?{...value,attributes:value.attributes.map(item=>item.id===id?attribute:item)}:value)},'Atributo actualizado mediante IA');this.broadcastAttribute('attribute:update',classId,id,attribute);this.releaseLock('attribute',id);done();});break;}
+      case'ATTRIBUTE_UPDATE':{const id=command.targetId!,classId=String(p['classId']);lock('attribute',id,()=>{const clazz=this.classes().find(value=>value.id===classId),current=clazz?.attributes.find(value=>value.id===id);if(!clazz||!current)return;const attribute:UmlAttribute={...current,...(p['name']?{name:String(p['name'])}:{}),...(p['type']?{type:String(p['type'])}:{}),...(typeof p['isPrimaryKey']==='boolean'?{isPrimaryKey:p['isPrimaryKey']}:{}),...(p['visibility'] ? {visibility:p['visibility'] as UmlVisibility} : {}),id};this.updateModel({...this.model(),classes:this.classes().map(value=>value.id===classId?{...value,attributes:value.attributes.map(item=>item.id===id?attribute:item)}:value)},'Atributo actualizado mediante IA');this.broadcastAttribute('attribute:update',classId,id,attribute);this.releaseLock('attribute',id);done();});break;}
       case'ATTRIBUTE_DELETE':{const id=command.targetId!,classId=String(p['classId']);lock('attribute',id,()=>{this.updateModel({...this.model(),classes:this.classes().map(value=>value.id===classId?{...value,attributes:value.attributes.filter(item=>item.id!==id)}:value)},'Atributo eliminado mediante IA');this.broadcastAttribute('attribute:delete',classId,id);this.releaseLock('attribute',id);done();});break;}
       case'METHOD_CREATE':{const classId=String(p['classId']);lock('class',classId,()=>{const clazz=this.classes().find(value=>value.id===classId);if(!clazz)return;const method:UmlMethod={id:String(command.targetId||p['id']||this.entityId('method')),name:String(p['name']),parameters:String(p['parameters']||''),returnType:String(p['returnType']||'void')};const updated={...clazz,methods:[...clazz.methods,method]};this.updateModel({...this.model(),classes:this.classes().map(value=>value.id===classId?updated:value)},'Método creado mediante asistente','class:update',classId,updated,'class');this.releaseLock('class',classId);done();});break;}
-      case'METHOD_UPDATE':{const classId=String(p['classId']),id=command.targetId!;lock('class',classId,()=>{const clazz=this.classes().find(value=>value.id===classId);if(!clazz)return;const updated={...clazz,methods:clazz.methods.map(value=>value.id===id?{...value,...(p['name']?{name:String(p['name'])}:{}),...(p['parameters']!==undefined?{parameters:String(p['parameters'])}:{}),...(p['returnType']?{returnType:String(p['returnType'])}:{})}:value)};this.updateModel({...this.model(),classes:this.classes().map(value=>value.id===classId?updated:value)},'Método actualizado mediante asistente','class:update',classId,updated,'class');this.releaseLock('class',classId);done();});break;}
+      case'METHOD_UPDATE':{const classId=String(p['classId']),id=command.targetId!;lock('class',classId,()=>{const clazz=this.classes().find(value=>value.id===classId);if(!clazz)return;const updated={...clazz,methods:clazz.methods.map(value=>value.id===id?{...value,...(p['visibility'] ? {visibility:p['visibility'] as UmlVisibility} : {}),...(p['name']?{name:String(p['name'])}:{}),...(p['parameters']!==undefined?{parameters:String(p['parameters'])}:{}),...(p['returnType']?{returnType:String(p['returnType'])}:{})}:value)};this.updateModel({...this.model(),classes:this.classes().map(value=>value.id===classId?updated:value)},'Método actualizado mediante asistente','class:update',classId,updated,'class');this.releaseLock('class',classId);done();});break;}
       case'METHOD_DELETE':{const classId=String(p['classId']),id=command.targetId!;lock('class',classId,()=>{const clazz=this.classes().find(value=>value.id===classId);if(!clazz)return;const updated={...clazz,methods:clazz.methods.filter(value=>value.id!==id)};this.updateModel({...this.model(),classes:this.classes().map(value=>value.id===classId?updated:value)},'Método eliminado mediante asistente','class:update',classId,updated,'class');this.releaseLock('class',classId);done();});break;}
       case'RELATION_CREATE':{
         const relation:UmlRelation={id:String(command.targetId||p['id']||this.entityId('rel')),sourceId:String(p['sourceId']),targetId:String(p['targetId']),type:(p['type']||'association') as UmlRelationType,label:String(p['label']||''),sourceMultiplicity:String(p['sourceMultiplicity']||'1'),targetMultiplicity:String(p['targetMultiplicity']||'0..*')};

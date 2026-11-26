@@ -43,10 +43,10 @@ class UmlBackendGeneratorServiceTest {
     void generatesExecutableLayersAndJpaRelationsFromUml() throws Exception {
         var cliente = clazz("cliente", "Cliente", attr("cliente-id", "id", "Long", true), attr("cliente-nombre", "nombre", "String", false));
         var producto = clazz("producto", "Producto", attr("producto-id", "id", "Long", true));
-        var venta = clazz("venta", "Venta", attr("venta-id", "id", "Long", true), attr("fecha", "fecha", "Date", false));
+        var venta = clazz("venta", "Venta", attr("venta-id", "id", "Long", true), new UmlAttribute("fecha", "fecha", "Date", false, "protected"));
         var relations = List.of(
                 new UmlRelation("r1", "cliente", "venta", "association", "realiza", "1", "0..*"),
-                new UmlRelation("producto", "producto", "venta", "association", "incluye", "1", "0..*")
+                new UmlRelation("producto", "producto", "venta", "association", "incluye", "1", "2..5")
         );
         var request = new UmlBackendGenerationRequest("ventas-api", "com.acme.ventas", true,
                 new UmlModel(List.of(cliente, producto, venta), relations));
@@ -60,8 +60,9 @@ class UmlBackendGeneratorServiceTest {
         assertTrue(files.keySet().stream().anyMatch(path -> path.endsWith("service/VentaService.java")));
         assertTrue(files.keySet().stream().anyMatch(path -> path.endsWith("controller/VentaController.java")));
         assertTrue(files.get("ventas-api/src/main/java/com/acme/ventas/model/Cliente.java").contains("@OneToMany"));
+        assertTrue(files.get("ventas-api/src/main/java/com/acme/ventas/model/Producto.java").contains("@OneToMany"));
         assertTrue(files.get("ventas-api/src/main/java/com/acme/ventas/model/Venta.java").contains("@ManyToOne"));
-        assertTrue(files.get("ventas-api/src/main/java/com/acme/ventas/model/Venta.java").contains("LocalDate fecha"));
+        assertTrue(files.get("ventas-api/src/main/java/com/acme/ventas/model/Venta.java").contains("protected LocalDate fecha"));
         assertTrue(files.get("ventas-api/pom.xml").contains("spring-boot-starter-data-jpa"));
         assertTrue(files.get("ventas-api/src/main/resources/application.properties").contains("jdbc:postgresql"));
         assertGeneratedJavaCompiles(files);
@@ -79,6 +80,39 @@ class UmlBackendGeneratorServiceTest {
         assertTrue(collection.toString().contains("{{baseUrl}}/api/cliente"));
         assertTrue(collection.toString().contains("Content-Type"));
         assertTrue(collection.toString().contains("nombre"));
+    }
+
+    @Test
+    void generatesAbstractClassWithoutInstantiationEndpoints() throws Exception {
+        var request = new UmlBackendGenerationRequest("cuentas", "com.acme", true,
+                new UmlModel(List.of(new UmlClass("cuenta", "Cuenta", List.of(), true),
+                        clazz("cliente", "Cliente")), List.of()));
+        var files = unzip(service.generate(request).content());
+        assertTrue(files.get("cuentas/src/main/java/com/acme/model/Cuenta.java").contains("public abstract class Cuenta"));
+        assertFalse(files.containsKey("cuentas/src/main/java/com/acme/controller/CuentaController.java"));
+        assertTrue(files.containsKey("cuentas/src/main/java/com/acme/controller/ClienteController.java"));
+        assertEquals(1, service.generatePostman(request).entityCount());
+        assertGeneratedJavaCompiles(files);
+    }
+
+    @Test
+    void generatesJoinedInheritanceAndUsesInheritedIdentifier() throws Exception {
+        var parent = new UmlClass("cuenta", "Cuenta", List.of(attr("pk", "codigo", "String", true)), true);
+        var child = new UmlClass("ahorro", "Ahorro", List.of(), false,
+                List.of(new com.arqnova.modelo.dto.request.UmlBackendGenerationRequest.UmlOperation(
+                        "calcular", "base: BigDecimal", "BigDecimal", "protected")));
+        var inheritance = new UmlRelation("r", "ahorro", "cuenta", "inheritance", "", "", "");
+        var request = new UmlBackendGenerationRequest("cuentas", "com.acme", true,
+                new UmlModel(List.of(parent, child), List.of(inheritance)));
+        var files = unzip(service.generate(request).content());
+        var root = "cuentas/src/main/java/com/acme/";
+        assertTrue(files.get(root + "model/Cuenta.java").contains("InheritanceType.JOINED"));
+        assertTrue(files.get(root + "model/Ahorro.java").contains("class Ahorro extends Cuenta"));
+        assertFalse(files.get(root + "model/Ahorro.java").contains("@Id"));
+        assertTrue(files.get(root + "model/Ahorro.java").contains("protected BigDecimal calcular(BigDecimal base)"));
+        assertTrue(files.get(root + "repository/AhorroRepository.java").contains("JpaRepository<Ahorro, String>"));
+        assertTrue(files.get(root + "service/AhorroService.java").contains("value.setCodigo(id)"));
+        assertGeneratedJavaCompiles(files);
     }
 
     @Test

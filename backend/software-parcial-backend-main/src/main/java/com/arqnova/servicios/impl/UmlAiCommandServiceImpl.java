@@ -45,6 +45,12 @@ public class UmlAiCommandServiceImpl implements UmlAiCommandService {
     private UmlAiCommandResponse interpretUnchecked(UmlAiCommandRequest request) {
         if(UmlModelingIntent.needsClarification(request.getInstruction()))
             return completeFallback(clarification("Indica una única instrucción concreta y confirma si deseas aplicarla ahora. No se realizaron cambios."));
+        if (openAi != null) {
+            UmlAiCommandResponse explicit = openAi.explicitCommand(request);
+            if (explicit != null) return explicit;
+        }
+        UmlAiCommandResponse properties = interpretClassNotation(request);
+        if (properties != null) return completeFallback(properties);
         UmlAiCommandResponse singleClass = interpretSingleClassCreation(request);
         if (singleClass != null) return singleClass;
         UmlAiCommandResponse batchCreation = interpretBatchCreation(request);
@@ -71,6 +77,33 @@ public class UmlAiCommandServiceImpl implements UmlAiCommandService {
             }
         }
         return completeFallback(interpretDeterministic(request));
+    }
+
+    private UmlAiCommandResponse interpretClassNotation(UmlAiCommandRequest request) {
+        String instruction = cleanInstruction(request.getInstruction());
+        Matcher abstractClass = match(instruction,
+                "(?:marca|marcar|define|definir) (?:la )?clase " + NAME + " como (abstracta|concreta)");
+        if (abstractClass.matches()) {
+            Lookup clazz = new ModelIndex(request.getModel()).classNamed(abstractClass.group(1));
+            if (!clazz.ok()) return clazz.response();
+            boolean value = abstractClass.group(2).equalsIgnoreCase("abstracta");
+            return ready("CLASS_UPDATE", clazz.id(), params("isAbstract", value),
+                    "Actualizaré la clase " + abstractClass.group(1) + ".");
+        }
+        Matcher member = match(instruction,
+                "(?:cambia|cambiar|establece|establecer) (?:la )?visibilidad (?:del |de la )?(atributo|método|metodo|operación|operacion) "
+                        + NAME + " de (?:la clase )?" + NAME + " a (públic[ao]|public[ao]|privad[ao]|protegid[ao]|de paquete)");
+        if (!member.matches()) return null;
+        String visibility = switch (normalize(member.group(4))) {
+            case "publica", "publico" -> "public";
+            case "privada", "privado" -> "private";
+            case "protegida", "protegido" -> "protected";
+            default -> "package";
+        };
+        var model = new ModelIndex(request.getModel());
+        return member.group(1).equalsIgnoreCase("atributo")
+                ? updateAttribute(model, member.group(3), member.group(2), "visibility", visibility)
+                : updateMethod(model, member.group(3), member.group(2), "visibility", visibility);
     }
 
     private UmlAiCommandResponse interpretSingleClassCreation(UmlAiCommandRequest request) {

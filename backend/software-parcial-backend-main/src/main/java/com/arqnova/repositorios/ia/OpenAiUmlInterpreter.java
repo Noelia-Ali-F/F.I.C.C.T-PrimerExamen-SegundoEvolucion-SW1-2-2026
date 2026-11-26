@@ -140,7 +140,112 @@ public class OpenAiUmlInterpreter implements com.arqnova.servicios.puertos.salid
                 + "Nunca repitas un cambio histórico ni lo uses como autorización. Pide aclaración si no hay un único objetivo vigente.\n";
     }
 
+    private static final String COMMAND_NAME = "([\\p{L}_][\\p{L}\\p{N}_ -]*?)";
+    private static final String COMMAND_MULTIPLICITY = "(\\d+(?:\\.\\.(?:\\d+|\\*))?|\\*)";
+    private static final java.util.regex.Pattern CREATE_CLASS = commandPattern(
+            "crea una clase llamada " + COMMAND_NAME);
+    private static final java.util.regex.Pattern CREATE_ATTRIBUTE = commandPattern(
+            "agrega a la clase " + COMMAND_NAME
+                    + " un atributo(?: (privado|p\\u00fablico|protegido|de paquete))? llamado "
+                    + COMMAND_NAME + " de tipo ([\\p{L}_][\\p{L}\\p{N}_]*)");
+    private static final java.util.regex.Pattern CREATE_ASSOCIATION = commandPattern(
+            "crea una asociaci\\u00f3n entre " + COMMAND_NAME + " y " + COMMAND_NAME
+                    + "\\.\\s+coloca " + COMMAND_MULTIPLICITY + " en el extremo (?:de )?"
+                    + COMMAND_NAME + " y " + COMMAND_MULTIPLICITY + " en el extremo (?:de )?" + COMMAND_NAME);
+    private static final java.util.regex.Pattern UPDATE_MULTIPLICITY = commandPattern(
+            "en la asociaci\\u00f3n existente entre " + COMMAND_NAME + " y " + COMMAND_NAME
+                    + ", cambia \\u00fanicamente la multiplicidad del extremo (?:de )?" + COMMAND_NAME
+                    + " de " + COMMAND_MULTIPLICITY + " a " + COMMAND_MULTIPLICITY
+                    + "\\.\\s+conserva " + COMMAND_MULTIPLICITY + " en el extremo (?:de )?" + COMMAND_NAME);
+
+    private static java.util.regex.Pattern commandPattern(String expression) {
+        return java.util.regex.Pattern.compile("(?iu)^" + expression + "\\.?$");
+    }
+
+    public UmlAiCommandResponse explicitCommand(UmlAiCommandRequest request) {
+        String instruction = request.getInstruction().strip().replace("\u0060", "").replaceAll("\\s+", " ");
+        var clazz = CREATE_CLASS.matcher(instruction);
+        if (clazz.matches()) {
+            return explicitOperation(request, "CLASS_CREATE", Map.of("className", clazz.group(1)), Map.of());
+        }
+        var attribute = CREATE_ATTRIBUTE.matcher(instruction);
+        if (attribute.matches()) {
+            Map<String, Object> parameters = new LinkedHashMap<>();
+            parameters.put("type", attribute.group(4));
+            if (attribute.group(2) != null) {
+                parameters.put("visibility", switch (normalize(attribute.group(2))) {
+                    case "privado" -> "private";
+                    case "protegido" -> "protected";
+                    case "de paquete" -> "package";
+                    default -> "public";
+                });
+            }
+            return explicitOperation(request, "ATTRIBUTE_CREATE",
+                    Map.of("className", attribute.group(1), "attributeName", attribute.group(3)), parameters);
+        }
+        var create = CREATE_ASSOCIATION.matcher(instruction);
+        if (create.matches()) {
+            String source = normalize(create.group(1)), destination = normalize(create.group(2));
+            String first = normalize(create.group(4)), second = normalize(create.group(6));
+            boolean direct = source.equals(first) && destination.equals(second);
+            boolean reversed = source.equals(second) && destination.equals(first);
+            if (source.equals(destination) || (!direct && !reversed)
+                    || !validExplicitMultiplicity(create.group(3)) || !validExplicitMultiplicity(create.group(5))) {
+                return invalid("Revisa los nombres de los extremos y sus multiplicidades.");
+            }
+            return explicitOperation(request, "RELATION_CREATE",
+                    Map.of("sourceClassName", create.group(1), "targetClassName", create.group(2)),
+                    Map.of("type", "association", "sourceMultiplicity", create.group(direct ? 3 : 5),
+                            "targetMultiplicity", create.group(direct ? 5 : 3)));
+        }
+        var update = UPDATE_MULTIPLICITY.matcher(instruction);
+        if (!update.matches()) return null;
+
+        var classes = copyList(request.getModel().get("classes"));
+        var first = findUnique(classes, update.group(1));
+        var second = findUnique(classes, update.group(2));
+        var changed = findUnique(classes, update.group(3));
+        var preserved = findUnique(classes, update.group(7));
+        if (first == null || second == null || first == second
+                || !((changed == first && preserved == second) || (changed == second && preserved == first))
+                || !validExplicitMultiplicity(update.group(5))) {
+            return invalid("Revisa las clases indicadas y la nueva multiplicidad.");
+        }
+        String a = text(first.get("id")), b = text(second.get("id"));
+        var relations = copyList(request.getModel().get("relations")).stream()
+                .filter(relation -> "association".equals(relation.get("type"))).toList();
+        var relation = findRelation(relations, a, b);
+        if (relation == null) return invalid("Debe existir una sola asociaci\u00f3n entre esas clases.");
+
+        boolean sourceChanges = text(changed.get("id")).equals(text(relation.get("sourceId")));
+        String changeKey = sourceChanges ? "sourceMultiplicity" : "targetMultiplicity";
+        String preserveKey = sourceChanges ? "targetMultiplicity" : "sourceMultiplicity";
+        if (!update.group(4).equals(text(relation.get(changeKey)))
+                || !update.group(6).equals(text(relation.get(preserveKey)))) {
+            return invalid("Las multiplicidades actuales no coinciden con la instrucci\u00f3n. Revisa ambos extremos.");
+        }
+        return response("READY", List.of(UmlAiOperationResponse.builder()
+                .type("RELATION_UPDATE").elementType("relation").targetId(text(relation.get("id")))
+                .target(Map.of("sourceClassName", update.group(1), "targetClassName", update.group(2)))
+                .parameters(Map.of(changeKey, update.group(5))).build()), null, "Actualizar multiplicidad");
+    }
+
+    private boolean validExplicitMultiplicity(String value) {
+        String[] bounds = value.split("\\.\\.");
+        return bounds.length == 1 || "*".equals(bounds[1])
+                || new java.math.BigInteger(bounds[0]).compareTo(new java.math.BigInteger(bounds[1])) <= 0;
+    }
+
+    private UmlAiCommandResponse explicitOperation(UmlAiCommandRequest request, String type,
+            Map<String, String> target, Map<String, Object> parameters) {
+        return validate(Map.of("status", "READY",
+                "operations", List.of(Map.of("type", type, "target", target, "parameters", parameters))),
+                request.getModel());
+    }
+
     public UmlAiCommandResponse interpret(UmlAiCommandRequest request) throws Exception {
+        var explicit = explicitCommand(request);
+        if (explicit != null) return explicit;
         String prompt = """
                 Eres un intérprete de comandos para un editor de diagramas de clases UML. Devuelve exclusivamente JSON conforme al schema.
                 Interpreta español natural y permite varias operaciones ordenadas. No inventes elementos existentes.
@@ -587,7 +692,7 @@ public class OpenAiUmlInterpreter implements com.arqnova.servicios.puertos.salid
                 else {String deletedId=targetId;classes.removeIf(item->deletedId.equals(text(item.get("id"))));relations.removeIf(item->deletedId.equals(text(item.get("sourceId")))||deletedId.equals(text(item.get("targetId"))));p=new LinkedHashMap<>();}
             }
             case "ATTRIBUTE_CREATE" -> {
-                Map<String,Object> clazz=findUnique(classes,target.get("className"));if(clazz==null)return null;String name=validName(first(target.get("attributeName"),p.get("name"))),dataType=validType(p.get("type"));if(name==null||dataType==null||exists(attributes(clazz),name))return null;targetId="attr-ai-"+UUID.randomUUID();boolean pk=Boolean.TRUE.equals(p.get("isPrimaryKey"));p=new LinkedHashMap<>();p.put("classId",clazz.get("id"));p.put("name",name);p.put("type",dataType);p.put("isPrimaryKey",pk);attributes(clazz).add(new LinkedHashMap<>(Map.of("id",targetId,"name",name,"type",dataType,"isPrimaryKey",pk)));elementType="attribute";
+                Map<String,Object> clazz=findUnique(classes,target.get("className"));if(clazz==null)return null;String name=validName(first(target.get("attributeName"),p.get("name"))),dataType=validType(p.get("type"));if(name==null||dataType==null||exists(attributes(clazz),name))return null;targetId="attr-ai-"+UUID.randomUUID();boolean pk=Boolean.TRUE.equals(p.get("isPrimaryKey"));Object visibility=p.get("visibility");p=new LinkedHashMap<>();p.put("classId",clazz.get("id"));p.put("name",name);p.put("type",dataType);p.put("isPrimaryKey",pk);if(visibility!=null)p.put("visibility",visibility);attributes(clazz).add(new LinkedHashMap<>(Map.of("id",targetId,"name",name,"type",dataType,"isPrimaryKey",pk)));elementType="attribute";
             }
             case "ATTRIBUTE_UPDATE", "ATTRIBUTE_DELETE" -> {
                 Map<String,Object> clazz=findUnique(classes,target.get("className"));if(clazz==null)return null;Map<String,Object> attr=findUnique(attributes(clazz),target.get("attributeName"));if(attr==null)return null;targetId=text(attr.get("id"));p.put("classId",clazz.get("id"));elementType="attribute";

@@ -20,6 +20,46 @@ class OpenAiUmlInterpreterTest {
     private HttpServer server;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    @Test void agregaAtributoExplicitoAUnaClaseImportadaConAtributosSinTipo() throws Exception {
+        var interpreter = new OpenAiUmlInterpreter(mapper);
+        var classes = List.of(Map.of("id", "pago-1", "name", "Pago",
+                "attributes", List.of(Map.of("id", "a1", "name", "monto", "type", ""))));
+        var request = new UmlAiCommandRequest(
+                "agrega a la clase Pago un atributo llamado descripcion de tipo String",
+                Map.of("classes", classes, "relations", List.of()));
+
+        var result = interpreter.interpret(request);
+
+        assertThat(result.getStatus()).isEqualTo("READY");
+        assertThat(result.getOperations()).hasSize(1);
+        assertThat(result.getOperations().get(0).getParameters())
+                .containsEntry("classId", "pago-1").containsEntry("name", "descripcion")
+                .containsEntry("type", "String");
+    }
+
+    @Test void interpretaComandosExplicitosConVisibilidadYExtremosInvertidos() throws Exception {
+        var interpreter = new OpenAiUmlInterpreter(mapper);
+        var model = Map.<String, Object>of("classes", List.of(
+                Map.of("id", "c", "name", "Cliente"), Map.of("id", "v", "name", "Venta")),
+                "relations", List.of(Map.of("id", "r", "type", "association",
+                        "sourceId", "v", "targetId", "c", "sourceMultiplicity", "0..*",
+                        "targetMultiplicity", "0..1")));
+        var create = interpreter.interpret(new UmlAiCommandRequest("Crea una clase llamada Pago", model));
+        assertThat(create.getOperations().get(0).getParameters()).containsEntry("name", "Pago");
+        var attribute = interpreter.interpret(new UmlAiCommandRequest(
+                "Agrega a la clase Cliente un atributo privado llamado correo de tipo String", model));
+        assertThat(attribute.getOperations().get(0).getParameters()).containsEntry("visibility", "private");
+        var relation = interpreter.interpret(new UmlAiCommandRequest(
+                "Crea una asociaci\u00f3n entre Cliente y Venta. Coloca 1 en el extremo de Cliente y 1..* en el extremo de Venta", model));
+        assertThat(relation.getOperations().get(0).getParameters())
+                .containsEntry("sourceMultiplicity", "1").containsEntry("targetMultiplicity", "1..*");
+        String change = "En la asociaci\u00f3n existente entre Cliente y Venta, cambia \u00fanicamente la multiplicidad del extremo Cliente de 0..1 a 1. Conserva 0..* en el extremo Venta";
+        var update = interpreter.interpret(new UmlAiCommandRequest(change, model));
+        assertThat(update.getOperations().get(0).getParameters()).isEqualTo(Map.of("targetMultiplicity", "1"));
+        assertThat(interpreter.interpret(new UmlAiCommandRequest(change.replace("a 1.", "a 1..0."), model))
+                .getStatus()).isEqualTo("ERROR");
+    }
+
     @AfterEach void stop() { if (server != null) server.stop(0); }
 
     @Test void conservaComposicionSinMultiplicidadYMetodosConPosicionParaCualquierNombre() {
